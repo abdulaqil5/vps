@@ -74,10 +74,114 @@ systemctl start docker
 echo "🌐 Installing Nginx and Certbot..."
 apt install -y nginx certbot python3-certbot-nginx
 
-systemctl enable nginx
-systemctl start nginx
+# Remove default Nginx site on port 80 to allow Varnish to bind port 80
+if [ -L /etc/nginx/sites-enabled/default ] || [ -f /etc/nginx/sites-enabled/default ]; then
+  echo "🧹 Removing default Nginx site to free port 80 for Varnish..."
+  rm -f /etc/nginx/sites-enabled/default
+fi
 
-# 6. Enable and Start Fail2ban
+systemctl enable nginx
+systemctl restart nginx
+
+# 6. Install and Configure Varnish Cache (Port 80)
+echo "⚡ Installing and configuring Varnish Cache..."
+apt install -y varnish
+
+# Configure Varnish to listen on port 80
+mkdir -p /etc/systemd/system/varnish.service.d
+cat <<'EOF' > /etc/systemd/system/varnish.service.d/override.conf
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/varnishd \
+          -a :80 \
+          -a 127.0.0.1:8443,PROXY \
+          -p feature=+http2 \
+          -f /etc/varnish/default.vcl \
+          -s malloc,256m
+EOF
+
+# Copy Varnish VCL template if available or generate baseline with Docker bypass
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
+if [ -f "${REPO_DIR}/templates/varnish/default.vcl" ]; then
+  cp "${REPO_DIR}/templates/varnish/default.vcl" /etc/varnish/default.vcl
+else
+  cat <<'EOF' > /etc/varnish/default.vcl
+vcl 4.1;
+
+backend default {
+    .host = "127.0.0.1";
+    .port = "8080";
+    .probe = {
+        .url = "/";
+        .timeout = 5s;
+        .interval = 10s;
+        .window = 5;
+        .threshold = 3;
+    }
+}
+
+sub vcl_recv {
+    set req.backend_hint = default;
+    set req.http.Host = regsub(req.http.Host, ":[0-9]+", "");
+
+    # Always pass non-GET/HEAD
+    if (req.method != "GET" && req.method != "HEAD") {
+        return (pass);
+    }
+
+    # Bypass Docker apps, authorized requests, or explicit bypass headers
+    if (req.http.X-Bypass-Cache == "true" ||
+        req.http.X-Docker-App == "true" ||
+        req.http.Authorization) {
+        return (pass);
+    }
+
+    # Bypass dynamic APIs
+    if (req.url ~ "^/api/") {
+        return (pass);
+    }
+
+    # Pipe WebSocket / HMR
+    if (req.http.Upgrade ~ "(?i)websocket" || req.url ~ "^/_next/webpack-hmr") {
+        return (pipe);
+    }
+
+    # Strip cookies for static assets
+    if (req.url ~ "\.(js|css|png|jpg|jpeg|svg|ico|woff2|webp|gif|ttf|otf|avif)$") {
+        unset req.http.Cookie;
+    }
+
+    return (hash);
+}
+
+sub vcl_backend_response {
+    if (beresp.status >= 300) {
+        set beresp.ttl = 0s;
+        set beresp.uncacheable = true;
+        return (deliver);
+    }
+    if (bereq.url ~ "^/_next/static/") {
+        set beresp.ttl = 365d;
+        unset beresp.http.Set-Cookie;
+    }
+    if (bereq.url ~ "^/(docs|guides|api-docs)") {
+        set beresp.ttl = 1h;
+        set beresp.grace = 24h;
+    }
+    if (bereq.url ~ "^/api/") {
+        set beresp.ttl = 0s;
+        set beresp.uncacheable = true;
+    }
+}
+EOF
+fi
+
+systemctl daemon-reload
+systemctl enable varnish
+systemctl restart varnish
+
+# 7. Enable and Start Fail2ban
 echo "🔒 Enabling Fail2ban..."
 systemctl enable fail2ban
 systemctl start fail2ban
@@ -90,6 +194,7 @@ echo " - Firewall: UFW enabled (Ports 22, 80, 443 allowed)"
 echo " - Docker: $(docker --version 2>/dev/null || echo 'Installed')"
 echo " - Docker Compose: $(docker compose version 2>/dev/null || echo 'Installed')"
 echo " - Nginx: $(nginx -v 2>&1 | cut -d '/' -f 2)"
+echo " - Varnish: $(varnishd -V 2>&1 | head -n 1 || echo 'Installed (Port 80)')"
 echo ""
 if [ "$CURRENT_USER" != "root" ]; then
   echo "⚠️ Note: Log out and log back in (or run 'newgrp docker') to use docker without sudo."

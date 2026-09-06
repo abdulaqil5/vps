@@ -84,6 +84,7 @@ sudo ./scripts/init-server.sh
 - Installs official Docker CE & Docker Compose plugin
 - Grants the non-root user permission to run Docker
 - Installs Nginx and Certbot (`python3-certbot-nginx`)
+- Installs Varnish Cache on port `:80` with Nginx backend (`:8080`) and Docker cache bypass rules
 
 ---
 
