@@ -28,14 +28,9 @@ echo "🛠️ Installing essential packages..."
 apt install -y \
   ca-certificates \
   curl \
-  wget \
-  gnupg \
-  lsb-release \
   git \
   ufw \
-  fail2ban \
-  unzip \
-  software-properties-common
+  fail2ban
 
 # 3. Configure UFW Firewall
 echo "🛡️ Configuring UFW firewall..."
