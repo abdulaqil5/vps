@@ -79,7 +79,7 @@ sudo ./scripts/init-server.sh
 ```
 **What this automates:**
 - Runs `apt update && apt upgrade -y`
-- Installs `curl`, `git`, `htop`, `fail2ban`, `ufw`
+- Installs `curl`, `git`, `fail2ban`, `ufw`
 - Configures UFW firewall (allows SSH `:22`, HTTP `:80`, HTTPS `:443`)
 - Installs official Docker CE & Docker Compose plugin
 - Grants the non-root user permission to run Docker

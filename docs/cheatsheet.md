@@ -168,7 +168,7 @@ free -m
 
 #### Monitor CPU and processes
 ```bash
-htop
+top
 ```
 
 ---

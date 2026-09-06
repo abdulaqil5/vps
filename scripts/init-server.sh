@@ -34,7 +34,6 @@ apt install -y \
   git \
   ufw \
   fail2ban \
-  htop \
   unzip \
   software-properties-common
 
