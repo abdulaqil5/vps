@@ -1,0 +1,22 @@
+# Environment variables & secrets
+.env
+.env*.local
+*.pem
+*.key
+
+# Logs & temp files
+*.log
+logs/
+temp/
+tmp/
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Docker build cache & volume artifacts
+node_modules/
+.next/
+mysql-data/

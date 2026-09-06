@@ -1,0 +1,179 @@
+# 🚀 VPS Setup & Provisioning Toolkit
+
+An automated, production-ready toolkit to bootstrap Ubuntu 22.04+ VPS servers, provision Nginx reverse proxies with automated Let's Encrypt SSL, and run containerized applications with Docker Compose behind Cloudflare.
+
+---
+
+## 🏛️ System Architecture
+
+```text
+Cloudflare (CDN + DDoS Protection + Full SSL)
+                     ↓  HTTPS (:443)
+      Host Nginx :443 (SSL Termination)
+                     ↓
+      Host Nginx :8080 (Reverse Proxy Backend)
+                     ↓
+          ┌──────────┴──────────┐
+          ↓                     ↓
+Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
+```
+
+> **Note on Varnish (Port 80):**
+> If your server runs Varnish on port 80 for caching legacy or PHP sites, Docker apps safely bypass Varnish by having Nginx port 443 proxy directly to port 8080. If you want Varnish caching enabled for a specific app, the toolkit also provides a Varnish-routed configuration.
+
+---
+
+## 📁 Repository Structure
+
+```text
+├── scripts/
+│   ├── init-server.sh             # One-command Ubuntu VPS bootstrap (Docker, Nginx, Certbot, UFW)
+│   ├── new-site.sh                # Instant site provisioner (Let's Encrypt SSL + Nginx 8080/443 blocks)
+│   ├── deploy.sh                  # Universal app deployer (git pull + build + prune)
+│   └── server-health.sh           # Diagnostics dashboard (ports, RAM, disk, service status)
+│
+├── templates/
+│   ├── nginx/
+│   │   ├── reverse-proxy.conf     # Dual 8080/443 SSL template (Varnish-bypass architecture)
+│   │   └── varnish-proxy.conf     # Optional template routing through Varnish (:80)
+│   ├── varnish/
+│   │   └── default.vcl            # Varnish 4.1 caching rules for Next.js and static assets
+│   └── stacks/
+│       ├── nextjs/                # 3-stage lean multi-stage Dockerfile + Compose
+│       └── php-mysql/             # PHP 8.3 FPM + MySQL 8.0 + container Nginx stack
+│
+└── docs/
+    ├── cheatsheet.md              # Essential Docker, Nginx, Varnish, & Ubuntu commands
+    ├── cloudflare-setup.md        # Cloudflare DNS, SSL Full mode, & Cache-Control setup
+    ├── authentication.md          # Argon2id + JWT + HTTP-only cookies architecture
+    ├── varnish-guide.md           # Advanced Varnish configuration & debugging
+    └── publishing-docker-nginx.md # Complete manual deployment reference
+```
+
+---
+
+## ⚡ Quickstart: Bootstrapping a Fresh VPS
+
+### 1. Clone the Toolkit on your VPS
+```bash
+git clone https://github.com/abdulaqil5/vps.git ~/vps
+cd ~/vps
+chmod +x scripts/*.sh
+```
+
+### 2. Run the Initialization Script
+```bash
+sudo ./scripts/init-server.sh
+```
+**What this automates:**
+- Runs `apt update && apt upgrade -y`
+- Installs `curl`, `git`, `htop`, `fail2ban`, `ufw`
+- Configures UFW firewall (allows SSH `:22`, HTTP `:80`, HTTPS `:443`)
+- Installs official Docker CE & Docker Compose plugin
+- Grants the non-root user permission to run Docker
+- Installs Nginx and Certbot (`python3-certbot-nginx`)
+
+---
+
+## 🌐 Provisioning a New Site in Seconds
+
+Once your application container is running on a host port (e.g. `3001`), add it to Nginx with SSL in one command:
+
+```bash
+sudo ./scripts/new-site.sh -d app.example.com -p 3001 -e admin@example.com
+```
+
+### What this command does:
+1. Obtains a free Let's Encrypt SSL certificate automatically via Certbot.
+2. Creates the `/etc/nginx/sites-available/app.example.com` configuration.
+3. Automatically sets up:
+   - **Port 8080 backend:** Proxies to `127.0.0.1:3001` with `X-Forwarded-Proto`, WebSocket support, and Real-IP headers.
+   - **Port 443 frontend:** Terminates SSL with your certificate and points to `:8080` (bypassing Varnish on port 80).
+4. Links the config to `/etc/nginx/sites-enabled/`.
+5. Runs `nginx -t` to test syntax and reloads Nginx with zero downtime.
+
+> **Optional:** If you want traffic to pass through Varnish caching on port 80, add the `--varnish` flag:
+> ```bash
+> sudo ./scripts/new-site.sh -d app.example.com -p 3001 --varnish
+> ```
+
+---
+
+## 🚀 Starter Stacks
+
+### 1. Next.js Production Stack
+Located in `templates/stacks/nextjs/`:
+- **3-Stage Dockerfile:** `deps` ➔ `builder` ➔ `runner` (lean alpine image).
+- Runs under a dedicated non-root `nextjs:nodejs` user.
+- Pre-configured `docker-compose.yml` with healthcheck on port `3001:3000`.
+
+### 2. PHP 8.3 + MySQL 8.0 Stack
+Located in `templates/stacks/php-mysql/`:
+- **PHP 8.3 FPM:** Includes `pdo_mysql`, `mysqli`, `gd`, `zip`, `opcache`, and Composer.
+- **In-Container Nginx:** Handles FastCGI dispatch and serves static files directly.
+- **MySQL 8.0:** Includes persistent named volume, automatic `.env` config, and `/mysql/init.sql` seed script.
+- **PDO Healthcheck:** Includes `src/index.php` database connection test script.
+
+---
+
+## 🔄 Universal Application Deployment
+
+Copy `scripts/deploy.sh` to your app folder or run it from anywhere:
+
+```bash
+./scripts/deploy.sh /path/to/your/app
+```
+
+**Actions performed:**
+1. Pulls latest commits from Git (`git pull`).
+2. Builds and starts updated containers in detached mode (`docker compose up -d --build`).
+3. Prunes dangling images (`docker image prune -f`) to save disk space.
+4. Verifies container health.
+
+---
+
+## 🩺 System Diagnostics
+
+Run the health check script to view active ports, services, memory, and container status:
+
+```bash
+./scripts/server-health.sh
+```
+
+---
+
+## ☁️ Cloudflare Settings Checklist
+
+| Setting | Recommended Value | Why |
+|---|---|---|
+| **DNS Record** | Type `A`, Proxied (☁️ Orange Cloud) | Masks server origin IP |
+| **SSL/TLS Mode** | **Full** (or Full Strict) | Encrypts Cloudflare ↔ Nginx :443 connection |
+| **Always Use HTTPS** | **On** | Enforces secure protocol |
+| **Minimum TLS** | **TLS 1.2** | Modern cipher security |
+
+---
+
+## 🛠️ Common Troubleshooting
+
+### 1. Cloudflare Error 521 (Web Server is Down)
+- **Check if Nginx is active:** `sudo systemctl status nginx`
+- **Check ports:** `sudo ss -tlnp | grep -E '443|8080'`
+- **Verify Nginx upstream:** Ensure the `443` server block points to `http://127.0.0.1:8080`, **not** `:80`.
+
+### 2. 502 Bad Gateway
+- The host Nginx cannot reach the Docker container.
+- Check if container is running: `docker compose ps`
+- Inspect container startup logs: `docker compose logs -f`
+
+### 3. Git Pull Untracked Files Conflict
+- If files on the server conflict with git:
+  ```bash
+  git restore .
+  git clean -fd
+  git pull
+  ```
+
+---
+
+## 📄 License
+MIT License. Feel free to use and adapt for your own infrastructure.

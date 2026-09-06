@@ -1,0 +1,66 @@
+services:
+
+  # ── In-Container Nginx Web Server ───────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: php-app-nginx
+    ports:
+      - "3002:80"           # host_port:80 (forwarded to from host Nginx reverse proxy)
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./src:/var/www/html:ro
+    depends_on:
+      - php
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ── PHP-FPM Processor ───────────────────────────────────────────────────────
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+    container_name: php-app-fpm
+    volumes:
+      - ./src:/var/www/html
+    environment:
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_NAME=${MYSQL_DATABASE:-myapp}
+      - DB_USER=${MYSQL_USER:-myapp_user}
+      - DB_PASS=${MYSQL_PASSWORD:-myapp_password}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # ── MySQL 8.0 Database ──────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: php-app-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-myapp}
+      MYSQL_USER: ${MYSQL_USER:-myapp_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-myapp_password}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-rootpassword}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - app-network
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+
+networks:
+  app-network:
+    driver: bridge
