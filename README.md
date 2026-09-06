@@ -23,6 +23,18 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 
 ---
 
+## 📚 Documentation Quick Links
+
+| Guide | Description |
+|---|---|
+| 📖 [**VPS Command Cheatsheet**](docs/cheatsheet.md) | Essential everyday commands for Docker, Nginx, Varnish, Certbot, and Ubuntu networking |
+| ☁️ [**Cloudflare Setup & Caching**](docs/cloudflare-setup.md) | DNS configuration, SSL/TLS Full mode, edge caching rules, and cache purging |
+| 🔐 [**Authentication Architecture**](docs/authentication.md) | Production security guide covering Argon2id hashing, JWT, and HTTP-only cookies |
+| ⚡ [**Varnish Cache Integration**](docs/varnish-guide.md) | How to route Docker apps through Varnish (:80) with custom VCL bypass rules |
+| 🚀 [**Manual Publishing Walkthrough**](docs/publishing-docker-nginx.md) | Complete step-by-step walkthrough for manual deployment without automation scripts |
+
+---
+
 ## 📁 Repository Structure
 
 ```text
