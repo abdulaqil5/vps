@@ -1,0 +1,9 @@
+services:
+  openspeedtest:
+    image: openspeedtest/latest:latest
+    container_name: openspeedtest
+    restart: unless-stopped
+    ports:
+      - "3003:3000"    # host_port:container_http
+    environment:
+      - TITLE=VPS Speed Test

@@ -41,6 +41,7 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 ├── scripts/
 │   ├── init-server.sh             # One-command Ubuntu VPS bootstrap (Docker, Nginx, Certbot, UFW)
 │   ├── new-site.sh                # Instant site provisioner (Let's Encrypt SSL + Nginx 8080/443 blocks)
+│   ├── install-openspeedtest.sh   # High-throughput HTML5 network speed test installer
 │   ├── deploy.sh                  # Universal app deployer (git pull + build + prune)
 │   └── server-health.sh           # Diagnostics dashboard (ports, RAM, disk, service status)
 │
@@ -52,7 +53,8 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 │   │   └── default.vcl            # Varnish 4.1 caching rules for Next.js and static assets
 │   └── stacks/
 │       ├── nextjs/                # 3-stage lean multi-stage Dockerfile + Compose
-│       └── php-mysql/             # PHP 8.3 FPM + MySQL 8.0 + container Nginx stack
+│       ├── php-mysql/             # PHP 8.3 FPM + MySQL 8.0 + container Nginx stack
+│       └── openspeedtest/         # HTML5 network speed tester stack
 │
 └── docs/
     ├── cheatsheet.md              # Essential Docker, Nginx, Varnish, & Ubuntu commands
@@ -126,6 +128,19 @@ Located in `templates/stacks/php-mysql/`:
 - **In-Container Nginx:** Handles FastCGI dispatch and serves static files directly.
 - **MySQL 8.0:** Includes persistent named volume, automatic `.env` config, and `/mysql/init.sql` seed script.
 - **PDO Healthcheck:** Includes `src/index.php` database connection test script.
+
+### 3. OpenSpeedTest Stack
+Located in `templates/stacks/openspeedtest/`:
+- **HTML5 Network Speed Tester:** Standalone network speed benchmark container.
+- Run locally on port `3003` or provision with domain & SSL in one command:
+  ```bash
+  # Local only (accessible on port 3003)
+  ./scripts/install-openspeedtest.sh
+
+  # With custom domain, Let's Encrypt SSL, and speed-optimized reverse proxy
+  sudo ./scripts/install-openspeedtest.sh -d speed.example.com -p 3003 -e admin@example.com
+  ```
+- *Note:* Configures Nginx with `client_max_body_size 0` and disabled proxy buffering to allow unrestricted gigabit upload/download tests.
 
 ---
 
