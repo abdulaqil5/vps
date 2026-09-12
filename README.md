@@ -40,6 +40,7 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 ```text
 ├── scripts/
 │   ├── init-server.sh             # One-command Ubuntu VPS bootstrap (Docker, Nginx, Certbot, UFW)
+│   ├── setup-speedtest-vps.sh     # All-in-one OpenSpeedTest VPS spin-up (Fail2ban, Docker, SSL)
 │   ├── new-site.sh                # Instant site provisioner (Let's Encrypt SSL + Nginx 8080/443 blocks)
 │   ├── install-openspeedtest.sh   # High-throughput HTML5 network speed test installer
 │   ├── deploy.sh                  # Universal app deployer (git pull + build + prune)
@@ -87,6 +88,34 @@ sudo ./scripts/init-server.sh
 - Grants the non-root user permission to run Docker
 - Installs Nginx and Certbot (`python3-certbot-nginx`)
 - Installs Varnish Cache on port `:80` with Nginx backend (`:8080`) and Docker cache bypass rules
+
+---
+
+## ⚡ Turnkey OpenSpeedTest VPS Spin-Up
+
+If you want to spin up a fresh VPS **specifically for network speed testing** with full hardening (Fail2ban, UFW, Docker, Nginx, Certbot SSL) in one command:
+
+```bash
+# Option A: Interactive setup (prompts for domain & options)
+sudo ./scripts/setup-speedtest-vps.sh
+
+# Option B: Automated with custom domain & Let's Encrypt SSL
+sudo ./scripts/setup-speedtest-vps.sh -d speed.example.com -e admin@example.com
+
+# Option C: Direct IP testing (no domain, opens on port 80)
+sudo ./scripts/setup-speedtest-vps.sh --ip-only
+```
+
+### What `setup-speedtest-vps.sh` configures:
+1. **System & Firewall:** Runs package updates and configures UFW to allow only SSH (`22`), HTTP (`80`), and HTTPS (`443`).
+2. **Fail2ban Hardening:** Automatically creates `/etc/fail2ban/jail.local` with strict SSH protection (3 failed attempts ➔ 24-hour ban).
+3. **Docker Engine:** Installs official Docker CE and Docker Compose plugin.
+4. **Nginx & Let's Encrypt:** Installs Nginx and obtains CA-signed certificates via Certbot.
+5. **OpenSpeedTest Container:** Runs `openspeedtest/latest` on internal port `127.0.0.1:3003`.
+6. **Throughput-Optimized Reverse Proxy:** Configures Nginx with:
+   - `client_max_body_size 0;` (unlimited upload payload)
+   - `proxy_buffering off;` and `proxy_request_buffering off;` (real-time stream testing)
+   - 300s timeout thresholds to prevent test aborts during high-bandwidth runs.
 
 ---
 
