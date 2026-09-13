@@ -41,6 +41,7 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 ├── scripts/
 │   ├── init-server.sh             # One-command Ubuntu VPS bootstrap (Docker, Nginx, Certbot, UFW)
 │   ├── setup-speedtest-vps.sh     # All-in-one OpenSpeedTest VPS spin-up (Fail2ban, Docker, SSL)
+│   ├── speedtest-info.sh          # Inspector showing direct IP, domain, SSL, and status
 │   ├── new-site.sh                # Instant site provisioner (Let's Encrypt SSL + Nginx 8080/443 blocks)
 │   ├── install-openspeedtest.sh   # High-throughput HTML5 network speed test installer
 │   ├── deploy.sh                  # Universal app deployer (git pull + build + prune)
@@ -116,6 +117,16 @@ sudo ./scripts/setup-speedtest-vps.sh --ip-only
    - `client_max_body_size 0;` (unlimited upload payload)
    - `proxy_buffering off;` and `proxy_request_buffering off;` (real-time stream testing)
    - 300s timeout thresholds to prevent test aborts during high-bandwidth runs.
+
+### 🔍 Check OpenSpeedTest Status & Details
+To view your live public IP, domain, SSL validity, and container status anytime:
+```bash
+# Option 1: Standalone inspector (does not require sudo)
+./scripts/speedtest-info.sh
+
+# Option 2: Via setup script
+./scripts/setup-speedtest-vps.sh --status
+```
 
 ---
 

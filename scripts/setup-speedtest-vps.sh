@@ -26,10 +26,30 @@
 
 set -euo pipefail
 
-# Ensure script is run with root privileges
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Fast check for status or help before checking root
+for arg in "$@"; do
+  case "$arg" in
+    -s|--status)
+      if [ -f "${SCRIPT_DIR}/speedtest-info.sh" ]; then
+        exec "${SCRIPT_DIR}/speedtest-info.sh"
+      else
+        echo "❌ speedtest-info.sh not found."
+        exit 1
+      fi
+      ;;
+    -h|--help)
+      # Handled below by usage
+      ;;
+  esac
+done
+
+# Ensure setup/install steps are run with root privileges
 if [ "$EUID" -ne 0 ]; then
   echo "❌ Error: Please run this script with sudo or as root:"
   echo "   sudo $0"
+  echo "👉 Tip: To check status without sudo, run: $0 --status"
   exit 1
 fi
 
@@ -53,13 +73,14 @@ Options:
   -e, --email <email>       Email address for Let's Encrypt notifications
   -p, --port <port>         Internal Docker host port (default: 3003)
   -t, --title <title>       Speed test interface title (default: "VPS Speed Test")
-      --ip-only             Skip domain/SSL and serve directly on http://<server-ip>
+  -s, --status              Show current status, URLs, domain, and IP of OpenSpeedTest
   -y, --non-interactive     Run non-interactively using defaults or passed flags
   -h, --help                Show this help message
 
 Examples:
   sudo $0 -d speed.example.com -e admin@example.com
   sudo $0 --ip-only
+  $0 --status
 EOF
   exit 0
 }
