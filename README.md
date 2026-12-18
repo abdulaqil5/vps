@@ -2,6 +2,9 @@
 
 An automated, production-ready toolkit to bootstrap Ubuntu 22.04+ VPS servers, provision Nginx reverse proxies with automated Let's Encrypt SSL, and run containerized applications with Docker Compose behind Cloudflare.
 
+> [!NOTE]
+> **Personal Script:** This repository is for my personal use and is shared as-is. Issues and pull requests are disabled—if you'd like to make changes or fixes, please **fork this repo** and customize your own copy.
+
 ---
 
 ## System Architecture
