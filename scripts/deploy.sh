@@ -27,6 +27,12 @@ if [ ! -f "docker-compose.yml" ] && [ ! -f "compose.yaml" ]; then
   exit 1
 fi
 
+# Verify docker compose is available
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  echo "❌ Docker or Docker Compose not available. Install with init-server.sh."
+  exit 1
+fi
+
 echo "=========================================================="
 echo "🚀 Deploying app in: $(pwd)"
 echo "⏰ Started at: $(date)"

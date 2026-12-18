@@ -42,7 +42,7 @@ done
 echo ""
 echo "🔌 5. Active Listening Ports (TCP):"
 if command -v ss >/dev/null 2>&1; then
-  sudo ss -tlnp | grep -E 'LISTEN' | awk '{print $4, $6}' | column -t || ss -tlnp
+  ss -tlnp | grep LISTEN
 else
   netstat -tulpn | grep LISTEN
 fi

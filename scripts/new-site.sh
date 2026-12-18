@@ -30,21 +30,24 @@ usage() {
   echo "  -e, --email        Email address for Let's Encrypt renewal notifications (optional)"
   echo "      --varnish      Route HTTPS port 443 to Varnish (:80) instead of bypassing it to :8080"
   echo "  -h, --help         Show this help message"
-  exit 1
+  exit 0
 }
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -d|--domain)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       DOMAIN="$2"
       shift 2
       ;;
     -p|--port)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       PORT="$2"
       shift 2
       ;;
     -e|--email)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       EMAIL="$2"
       shift 2
       ;;

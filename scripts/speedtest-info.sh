@@ -42,11 +42,10 @@ DOMAIN=""
 SSL_STATUS="None"
 
 if [ -f "$NGINX_CONF" ]; then
-  # Extract domain from server_name line (excluding default catch-all '_')
-  DOMAIN=$(grep -E '^\s*server_name' "$NGINX_CONF" | awk '{for(i=2;i<=NF;i++) if($i != "_" && $i !~ /;$/) {gsub(";", "", $i); print $i; exit}}' || true)
-  if [ -z "$DOMAIN" ]; then
-    # In case the line has a trailing semicolon on the domain name
-    DOMAIN=$(grep -E '^\s*server_name' "$NGINX_CONF" | head -n 1 | awk '{print $2}' | tr -d ';')
+  # Extract domain from server_name line (first occurrence, excluding default catch-all '_')
+  DOMAIN=$(grep -E '^\s*server_name' "$NGINX_CONF" | head -n 1 | awk '{print $2}' | tr -d ';')
+  if [ -z "$DOMAIN" ] || [ "$DOMAIN" = "_" ]; then
+    DOMAIN=""
   fi
 
   # Check SSL Cert Expiry if certbot cert exists

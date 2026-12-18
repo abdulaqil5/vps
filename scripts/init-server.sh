@@ -91,7 +91,6 @@ apt install -y varnish
 mkdir -p /etc/systemd/system/varnish.service.d
 cat <<'EOF' > /etc/systemd/system/varnish.service.d/override.conf
 [Service]
-ExecStart=
 ExecStart=/usr/sbin/varnishd \
           -a :80 \
           -a 127.0.0.1:8443,PROXY \

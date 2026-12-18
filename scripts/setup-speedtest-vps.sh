@@ -1,106 +1,245 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Script: setup-speedtest-vps.sh
-# Description: All-in-one bootstrap & deployment script for OpenSpeedTest on Ubuntu.
+# Description: The complete, standalone All-In-One OpenSpeedTest script for Ubuntu.
 #
-# What it does:
-#   1. Updates system packages
-#   2. Configures UFW firewall (SSH, HTTP, HTTPS)
-#   3. Installs & hardens Fail2ban (1-day ban on brute-force SSH attacks)
-#   4. Installs official Docker CE & Docker Compose plugin
-#   5. Installs Nginx & Let's Encrypt Certbot
-#   6. Deploys OpenSpeedTest Docker container
-#   7. Configures Nginx with speed-test optimizations (no buffering, 0 size limit)
-#   8. Obtains SSL certificate via Let's Encrypt (if domain is specified)
+# Capabilities:
+#   1. System Bootstrap: Updates packages, configures UFW firewall, hardens Fail2ban.
+#   2. Container Runtime: Installs official Docker Engine & Docker Compose.
+#   3. Web Server & SSL: Installs Nginx, obtains Let's Encrypt SSL, optimizes throughput.
+#   4. Speedtest Stack: Deploys & manages the OpenSpeedTest container.
+#   5. Lifecycle Control: Built-in status inspector, start, stop, restart, and logs.
 #
 # Usage:
-#   # Interactive mode (prompts for domain & options):
-#   sudo ./scripts/setup-speedtest-vps.sh
-#
-#   # Non-interactive / CLI mode with SSL domain:
+#   # Setup with custom domain & automatic SSL:
 #   sudo ./scripts/setup-speedtest-vps.sh -d speed.example.com -e admin@example.com
 #
-#   # Standalone IP mode (no domain, accessible on http://<server-ip>):
+#   # Setup for direct IP testing (no domain/SSL needed):
 #   sudo ./scripts/setup-speedtest-vps.sh --ip-only
+#
+#   # Interactive setup wizard:
+#   sudo ./scripts/setup-speedtest-vps.sh
+#
+#   # Lifecycle & status management (no sudo required):
+#   ./scripts/setup-speedtest-vps.sh --status
+#   ./scripts/setup-speedtest-vps.sh --start
+#   ./scripts/setup-speedtest-vps.sh --stop
+#   ./scripts/setup-speedtest-vps.sh --restart
+#   ./scripts/setup-speedtest-vps.sh --logs
 # ==============================================================================
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# Fast check for status or help before checking root
-for arg in "$@"; do
-  case "$arg" in
-    -s|--status)
-      if [ -f "${SCRIPT_DIR}/speedtest-info.sh" ]; then
-        exec "${SCRIPT_DIR}/speedtest-info.sh"
-      else
-        echo "❌ speedtest-info.sh not found."
-        exit 1
-      fi
-      ;;
-    -h|--help)
-      # Handled below by usage
-      ;;
-  esac
-done
-
-# Ensure setup/install steps are run with root privileges
-if [ "$EUID" -ne 0 ]; then
-  echo "❌ Error: Please run this script with sudo or as root:"
-  echo "   sudo $0"
-  echo "👉 Tip: To check status without sudo, run: $0 --status"
-  exit 1
-fi
-
-CURRENT_USER="${SUDO_USER:-$USER}"
-DOMAIN=""
-EMAIL=""
-CONTAINER_PORT="3003"
-TITLE="VPS Speed Test"
-IP_ONLY=false
-NON_INTERACTIVE=false
+CONTAINER_NAME="openspeedtest"
 INSTALL_DIR="/opt/openspeedtest"
+DEFAULT_PORT="3003"
+DEFAULT_TITLE="VPS Speed Test"
+
+# ------------------------------------------------------------------------------
+# Built-in Status & Management Functions (Self-Contained)
+# ------------------------------------------------------------------------------
+show_status() {
+  echo "=========================================================="
+  echo "⚡ OpenSpeedTest Instance Status & Details"
+  echo "=========================================================="
+
+  # 1. Detect Public IP
+  SERVER_IP=$(curl -s4 --connect-timeout 3 https://api.ipify.org 2>/dev/null || \
+              curl -s4 --connect-timeout 3 https://ifconfig.me 2>/dev/null || \
+              hostname -I 2>/dev/null | awk '{print $1}' || echo "Unknown")
+
+  # 2. Check Docker Container
+  if command -v docker >/dev/null 2>&1; then
+    CONTAINER_STATUS=$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo "not_found")
+    if [ "$CONTAINER_STATUS" = "running" ]; then
+      UPTIME=$(docker ps --filter "name=${CONTAINER_NAME}" --format "{{.Status}}")
+      PORTS=$(docker port "$CONTAINER_NAME" 3000 2>/dev/null || echo "127.0.0.1:${DEFAULT_PORT}")
+      echo "🐳 Docker Container:    🟢 RUNNING (${UPTIME})"
+      echo "🔌 Internal Port:       ${PORTS}"
+    elif [ "$CONTAINER_STATUS" = "exited" ] || [ "$CONTAINER_STATUS" = "paused" ]; then
+      echo "🐳 Docker Container:    🔴 STOPPED (Status: ${CONTAINER_STATUS})"
+    else
+      echo "🐳 Docker Container:    ⚪ NOT FOUND"
+    fi
+  else
+    echo "🐳 Docker Engine:       ❌ NOT INSTALLED"
+  fi
+
+  # 3. Check Nginx & Domain
+  NGINX_CONF="/etc/nginx/sites-enabled/openspeedtest.conf"
+  DOMAIN=""
+  SSL_STATUS="None"
+
+  if [ -f "$NGINX_CONF" ]; then
+    DOMAIN=$(grep -E '^\s*server_name' "$NGINX_CONF" | awk '{for(i=2;i<=NF;i++) if($i != "_" && $i !~ /;$/) {gsub(";", "", $i); print $i; exit}}' || true)
+    if [ -z "$DOMAIN" ]; then
+      DOMAIN=$(grep -E '^\s*server_name' "$NGINX_CONF" | head -n 1 | awk '{print $2}' | tr -d ';')
+    fi
+
+    if [ -n "$DOMAIN" ] && [ "$DOMAIN" != "_" ] && [ -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]; then
+      CERT_EXPIRY=$(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" 2>/dev/null | cut -d= -f2 || echo "Unknown")
+      SSL_STATUS="Valid (Expires: ${CERT_EXPIRY})"
+    fi
+    echo "🌐 Nginx Reverse Proxy: 🟢 ACTIVE"
+  else
+    echo "🌐 Nginx Reverse Proxy: ⚪ NOT CONFIGURED"
+  fi
+
+  # 4. Display Access URLs
+  echo ""
+  echo "🔗 Access URLs:"
+  echo " 🖥️ Server Public IP:    ${SERVER_IP}"
+  echo " 🌐 Direct IP Link:       http://${SERVER_IP}"
+  if [ -n "$DOMAIN" ] && [ "$DOMAIN" != "_" ]; then
+    echo " 🔒 Domain Link:          https://${DOMAIN}"
+    echo " 🔐 SSL Certificate:      ${SSL_STATUS}"
+  fi
+
+  # 5. Check Fail2ban
+  echo ""
+  echo "🛡️ Security Status:"
+  if command -v fail2ban-client >/dev/null 2>&1; then
+    if systemctl is-active --quiet fail2ban 2>/dev/null; then
+      BANNED_COUNT=$(fail2ban-client status sshd 2>/dev/null | grep "Currently banned:" | awk '{print $NF}' || echo "N/A (requires sudo)")
+      echo " 🔒 Fail2ban (SSHD):      🟢 ACTIVE (Currently banned: ${BANNED_COUNT})"
+    else
+      echo " 🔒 Fail2ban:             🔴 INACTIVE"
+    fi
+  else
+    echo " 🔒 Fail2ban:             ⚪ NOT INSTALLED"
+  fi
+
+  echo ""
+  echo "🛠️ Quick Commands:"
+  echo " • Turn OFF:   $0 --stop"
+  echo " • Turn ON:    $0 --start"
+  echo " • Restart:    $0 --restart"
+  echo " • Live Logs:  $0 --logs"
+  echo "=========================================================="
+}
 
 usage() {
   cat <<EOF
 Usage: sudo $0 [OPTIONS]
 
-All-in-one VPS setup for OpenSpeedTest with Docker, Nginx, Certbot & Fail2ban.
+All-in-one standalone VPS bootstrap & manager for OpenSpeedTest.
 
-Options:
+Setup Options:
   -d, --domain <domain>     Domain name for SSL reverse proxy (e.g. speed.example.com)
   -e, --email <email>       Email address for Let's Encrypt notifications
   -p, --port <port>         Internal Docker host port (default: 3003)
   -t, --title <title>       Speed test interface title (default: "VPS Speed Test")
-  -s, --status              Show current status, URLs, domain, and IP of OpenSpeedTest
+      --ip-only             Skip domain/SSL and serve directly on http://<server-ip>
   -y, --non-interactive     Run non-interactively using defaults or passed flags
+
+Management Commands (no sudo required):
+  -s, --status              Show current status, URLs, domain, IP & SSL validity
+      --start               Start / unpause the OpenSpeedTest container
+      --stop                Stop the OpenSpeedTest container (frees all CPU & RAM)
+      --restart             Restart the OpenSpeedTest container
+      --logs                Stream live container logs
   -h, --help                Show this help message
 
 Examples:
   sudo $0 -d speed.example.com -e admin@example.com
   sudo $0 --ip-only
   $0 --status
+  $0 --stop
+  $0 --start
 EOF
   exit 0
 }
 
-# Parse command line flags
+# ------------------------------------------------------------------------------
+# Fast Handling for Non-Root Lifecycle Commands
+# ------------------------------------------------------------------------------
+for arg in "$@"; do
+  case "$arg" in
+    -s|--status)
+      show_status
+      exit 0
+      ;;
+    --start)
+      if ! docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        echo "❌ Container '${CONTAINER_NAME}' not found. Run setup first."
+        exit 1
+      fi
+      echo "▶️ Starting ${CONTAINER_NAME} container..."
+      docker start "$CONTAINER_NAME"
+      echo "✅ Container is running."
+      exit 0
+      ;;
+    --stop)
+      if ! docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        echo "❌ Container '${CONTAINER_NAME}' not found. Run setup first."
+        exit 1
+      fi
+      echo "⏹️ Stopping ${CONTAINER_NAME} container..."
+      docker stop "$CONTAINER_NAME"
+      echo "✅ Container stopped. (0% CPU, 0 MB RAM used)"
+      exit 0
+      ;;
+    --restart)
+      if ! docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        echo "❌ Container '${CONTAINER_NAME}' not found. Run setup first."
+        exit 1
+      fi
+      echo "🔄 Restarting ${CONTAINER_NAME} container..."
+      docker restart "$CONTAINER_NAME"
+      echo "✅ Container restarted."
+      exit 0
+      ;;
+    --logs)
+      exec docker logs -f "$CONTAINER_NAME"
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+  esac
+done
+
+# ------------------------------------------------------------------------------
+# Root Verification for Installation
+# ------------------------------------------------------------------------------
+if [ "$EUID" -ne 0 ]; then
+  echo "❌ Error: Installation and server setup must be run with sudo or as root:"
+  echo "   sudo $0"
+  echo ""
+  echo "👉 Tip: To check status or manage the container without sudo, run:"
+  echo "   $0 --status"
+  echo "   $0 --start / --stop / --restart / --logs"
+  exit 1
+fi
+
+CURRENT_USER="${SUDO_USER:-$USER}"
+DOMAIN=""
+EMAIL=""
+CONTAINER_PORT="$DEFAULT_PORT"
+TITLE="$DEFAULT_TITLE"
+IP_ONLY=false
+NON_INTERACTIVE=false
+
+# Parse installation flags
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -d|--domain)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       DOMAIN="$2"
       shift 2
       ;;
     -e|--email)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       EMAIL="$2"
       shift 2
       ;;
     -p|--port)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       CONTAINER_PORT="$2"
       shift 2
       ;;
     -t|--title)
+      [[ -z "${2:-}" ]] && { echo "Error: $1 requires a value"; usage; }
       TITLE="$2"
       shift 2
       ;;
@@ -123,9 +262,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Detect Public IP
-SERVER_IP=$(curl -s4 https://api.ipify.org || curl -s4 https://ifconfig.me || echo "your-server-ip")
+SERVER_IP=$(curl -s4 --connect-timeout 3 https://api.ipify.org 2>/dev/null || \
+            curl -s4 --connect-timeout 3 https://ifconfig.me 2>/dev/null || \
+            hostname -I 2>/dev/null | awk '{print $1}' || echo "your-server-ip")
 
-# Interactive questionnaire if flags omitted and stdin is a terminal
+# Interactive questionnaire if flags are omitted and terminal is interactive
 if [ "$NON_INTERACTIVE" = false ] && [ "$IP_ONLY" = false ] && [ -z "$DOMAIN" ] && [ -t 0 ]; then
   echo "=========================================================="
   echo "⚡ OpenSpeedTest All-In-One VPS Setup"
@@ -149,10 +290,10 @@ fi
 echo "=========================================================="
 echo "🚀 Starting OpenSpeedTest VPS Provisioning"
 echo "=========================================================="
-echo "👤 Sudo user:      ${CURRENT_USER}"
+echo "👤 User:           ${CURRENT_USER}"
 echo "🖥️ Server IP:      ${SERVER_IP}"
 if [ "$IP_ONLY" = true ] || [ -z "$DOMAIN" ]; then
-  echo "🌐 Mode:           IP Direct (http://${SERVER_IP})"
+  echo "🌐 Mode:           Direct IP (http://${SERVER_IP})"
 else
   echo "🌐 Mode:           Domain with SSL (https://${DOMAIN})"
   if [ -n "$EMAIL" ]; then
@@ -160,7 +301,7 @@ else
   fi
 fi
 echo "🔌 Internal Port:  ${CONTAINER_PORT}"
-echo "📁 Path:           ${INSTALL_DIR}"
+echo "📁 Install Path:   ${INSTALL_DIR}"
 echo "=========================================================="
 
 # ------------------------------------------------------------------------------
@@ -187,9 +328,8 @@ ufw allow 22/tcp comment 'SSH'
 ufw allow 80/tcp comment 'HTTP'
 ufw allow 443/tcp comment 'HTTPS'
 
-# Enable UFW non-interactively
 echo "y" | ufw enable
-ufw status verbose | grep -E '22|80|443'
+ufw status verbose | grep -E '22|80|443' || true
 
 # ------------------------------------------------------------------------------
 # 3. Configure & Harden Fail2ban
@@ -198,16 +338,9 @@ echo ""
 echo "🔒 [3/7] Hardening Fail2ban against SSH brute-force attacks..."
 cat <<'EOF' > /etc/fail2ban/jail.local
 [DEFAULT]
-# Ban hosts for 1 day
 bantime = 1d
-
-# Lookback window for failed attempts: 10 minutes
 findtime = 10m
-
-# Max retry attempts before ban
 maxretry = 3
-
-# Whitelist local loopback
 ignoreip = 127.0.0.1/8 ::1
 
 [sshd]
@@ -223,7 +356,7 @@ echo "✅ Fail2ban active. SSH jail status:"
 fail2ban-client status sshd || true
 
 # ------------------------------------------------------------------------------
-# 4. Install Docker & Docker Compose
+# 4. Install Docker Engine & Docker Compose Plugin
 # ------------------------------------------------------------------------------
 echo ""
 echo "🐳 [4/7] Installing official Docker Engine & Docker Compose plugin..."
@@ -242,7 +375,6 @@ echo \
 apt update
 apt install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 
-# Configure Docker permissions for current non-root user
 if [ "$CURRENT_USER" != "root" ]; then
   usermod -aG docker "$CURRENT_USER" || true
 fi
@@ -257,7 +389,7 @@ echo ""
 echo "🌐 [5/7] Installing Nginx & Certbot..."
 apt install -y nginx certbot python3-certbot-nginx
 
-# Clean up default Nginx site to prevent port conflicts
+# Remove default Nginx site to prevent port 80 conflicts
 rm -f /etc/nginx/sites-enabled/default
 
 systemctl enable nginx
@@ -273,7 +405,7 @@ cat <<EOF > "${INSTALL_DIR}/docker-compose.yml"
 services:
   openspeedtest:
     image: openspeedtest/latest:latest
-    container_name: openspeedtest
+    container_name: ${CONTAINER_NAME}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${CONTAINER_PORT}:3000"
@@ -282,15 +414,23 @@ services:
 EOF
 
 cd "$INSTALL_DIR"
+# Verify docker compose is available
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  echo "❌ Docker or Docker Compose not available. Installation failed."
+  exit 1
+fi
 docker compose up -d
 echo "✅ OpenSpeedTest container running:"
-docker ps --filter "name=openspeedtest" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+docker ps --filter "name=${CONTAINER_NAME}" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 
 # ------------------------------------------------------------------------------
-# 7. Configure Nginx Reverse Proxy (Optimized for High Throughput)
+# 7. Configure Nginx Reverse Proxy (Throughput Optimized)
 # ------------------------------------------------------------------------------
 echo ""
 echo "⚙️ [7/7] Configuring high-throughput Nginx reverse proxy..."
+
+NGINX_CONF_AVAILABLE="/etc/nginx/sites-available/openspeedtest.conf"
+NGINX_CONF_ENABLED="/etc/nginx/sites-enabled/openspeedtest.conf"
 
 if [ -n "$DOMAIN" ] && [ "$IP_ONLY" = false ]; then
   # Domain with SSL mode
@@ -303,19 +443,17 @@ if [ -n "$DOMAIN" ] && [ "$IP_ONLY" = false ]; then
   fi
 
   certbot "${CERTBOT_FLAGS[@]}" || {
-    echo "⚠️ Warning: Certbot failed to obtain certificate for ${DOMAIN}."
-    echo "👉 Make sure your DNS 'A' record points to ${SERVER_IP} and port 80 is accessible."
-    echo "Falling back to HTTP on port 80 for ${DOMAIN}."
+    echo "⚠️ Warning: Certbot failed to obtain SSL certificate for ${DOMAIN}."
+    echo "👉 Make sure your DNS record points to ${SERVER_IP} and port 80 is reachable."
+    echo "Falling back to HTTP on port 80."
   }
 
   CERT_PATH="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
   KEY_PATH="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
 
-  NGINX_CONF="/etc/nginx/sites-available/openspeedtest.conf"
-
   if [ -f "$CERT_PATH" ]; then
-    # Full SSL + HTTP to HTTPS redirect
-    cat <<EOF > "$NGINX_CONF"
+    # Full HTTPS with HTTP redirect
+    cat <<EOF > "$NGINX_CONF_AVAILABLE"
 # HTTP Redirect to HTTPS
 server {
     listen 80;
@@ -333,8 +471,9 @@ server {
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
-    # Speedtest optimizations: unlimited body size & zero buffering
+    # Speedtest throughput optimizations
     client_max_body_size 0;
+    gzip off;
     proxy_buffering off;
     proxy_request_buffering off;
     proxy_read_timeout 300s;
@@ -353,13 +492,14 @@ server {
 }
 EOF
   else
-    # HTTP-only fallback
-    cat <<EOF > "$NGINX_CONF"
+    # HTTP fallback
+    cat <<EOF > "$NGINX_CONF_AVAILABLE"
 server {
     listen 80;
     server_name ${DOMAIN};
 
     client_max_body_size 0;
+    gzip off;
     proxy_buffering off;
     proxy_request_buffering off;
     proxy_read_timeout 300s;
@@ -378,19 +518,15 @@ server {
 EOF
   fi
 
-  ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/openspeedtest.conf
-  nginx -t
-  systemctl reload nginx
-
 else
   # Direct IP Mode
-  NGINX_CONF="/etc/nginx/sites-available/openspeedtest.conf"
-  cat <<EOF > "$NGINX_CONF"
+  cat <<EOF > "$NGINX_CONF_AVAILABLE"
 server {
     listen 80 default_server;
     server_name _;
 
     client_max_body_size 0;
+    gzip off;
     proxy_buffering off;
     proxy_request_buffering off;
     proxy_read_timeout 300s;
@@ -407,14 +543,14 @@ server {
     }
 }
 EOF
-
-  ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/openspeedtest.conf
-  nginx -t
-  systemctl reload nginx
 fi
 
+ln -sf "$NGINX_CONF_AVAILABLE" "$NGINX_CONF_ENABLED"
+nginx -t
+systemctl reload nginx
+
 # ------------------------------------------------------------------------------
-# Final Verification & Output Banner
+# Final Output
 # ------------------------------------------------------------------------------
 echo ""
 echo "=========================================================="
@@ -423,22 +559,21 @@ echo "=========================================================="
 echo ""
 if [ -n "$DOMAIN" ] && [ "$IP_ONLY" = false ]; then
   echo "🌐 Primary URL:    https://${DOMAIN}"
-  echo "🔗 IP Direct URL:  http://${SERVER_IP} (if default route enabled)"
+  echo "🔗 Direct IP URL:  http://${SERVER_IP}"
 else
   echo "🌐 Primary URL:    http://${SERVER_IP}"
 fi
 echo ""
 echo "🛡️ Security Summary:"
 echo " - UFW:      Active (Ports 22, 80, 443 allowed)"
-echo " - Fail2ban: Active (SSH brute force banned for 1 day after 3 retries)"
-echo " - Docker:   Running container 'openspeedtest' on 127.0.0.1:${CONTAINER_PORT}"
+echo " - Fail2ban: Active (1-day ban on SSH brute-force after 3 retries)"
+echo " - Docker:   Running container '${CONTAINER_NAME}' on 127.0.0.1:${CONTAINER_PORT}"
 echo " - Nginx:    Active with zero-buffering speedtest optimization"
 echo ""
-echo "💡 Testing Recommendations:"
-echo " 1. For true line-rate speed testing without CDN bottlenecks, set your"
-echo "    Cloudflare DNS record to 'DNS Only' (Grey Cloud ☁️)."
-echo " 2. Cloudflare Free proxy limits client upload chunks (100MB max) and"
-echo "    caches TCP streams, which skews raw latency & bandwidth measurements."
-echo " 3. Check Fail2ban banned list at any time with:"
-echo "    sudo fail2ban-client status sshd"
+echo "🛠️ Control Commands (run anytime without sudo):"
+echo " • Status:   $0 --status"
+echo " • Turn OFF: $0 --stop"
+echo " • Turn ON:  $0 --start"
+echo " • Restart:  $0 --restart"
+echo " • Logs:     $0 --logs"
 echo "=========================================================="
