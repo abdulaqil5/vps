@@ -1,10 +1,10 @@
-# 🚀 VPS Setup & Provisioning Toolkit
+# VPS Setup & Provisioning Toolkit
 
 An automated, production-ready toolkit to bootstrap Ubuntu 22.04+ VPS servers, provision Nginx reverse proxies with automated Let's Encrypt SSL, and run containerized applications with Docker Compose behind Cloudflare.
 
 ---
 
-## 🏛️ System Architecture
+## System Architecture
 
 ```text
 Cloudflare (CDN + DDoS Protection + Full SSL)
@@ -23,19 +23,19 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 
 ---
 
-## 📚 Documentation Quick Links
+## Documentation Quick Links
 
 | Guide | Description |
 |---|---|
-| 📖 [**VPS Command Cheatsheet**](docs/cheatsheet.md) | Essential everyday commands for Docker, Nginx, Varnish, Certbot, and Ubuntu networking |
-| ☁️ [**Cloudflare Setup & Caching**](docs/cloudflare-setup.md) | DNS configuration, SSL/TLS Full mode, edge caching rules, and cache purging |
-| 🔐 [**Authentication Architecture**](docs/authentication.md) | Production security guide covering Argon2id hashing, JWT, and HTTP-only cookies |
-| ⚡ [**Varnish Cache Integration**](docs/varnish-guide.md) | How to route Docker apps through Varnish (:80) with custom VCL bypass rules |
-| 🚀 [**Manual Publishing Walkthrough**](docs/publishing-docker-nginx.md) | Complete step-by-step walkthrough for manual deployment without automation scripts |
+| [**VPS Command Cheatsheet**](docs/cheatsheet.md) | Essential everyday commands for Docker, Nginx, Varnish, Certbot, and Ubuntu networking |
+| [**Cloudflare Setup & Caching**](docs/cloudflare-setup.md) | DNS configuration, SSL/TLS Full mode, edge caching rules, and cache purging |
+| [**Authentication Architecture**](docs/authentication.md) | Production security guide covering Argon2id hashing, JWT, and HTTP-only cookies |
+| [**Varnish Cache Integration**](docs/varnish-guide.md) | How to route Docker apps through Varnish (:80) with custom VCL bypass rules |
+| [**Manual Publishing Walkthrough**](docs/publishing-docker-nginx.md) | Complete step-by-step walkthrough for manual deployment without automation scripts |
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```text
 ├── scripts/
@@ -68,7 +68,7 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 
 ---
 
-## ⚡ Quickstart: Bootstrapping a Fresh VPS
+## Quickstart: Bootstrapping a Fresh VPS
 
 ### 1. Clone the Toolkit on your VPS
 ```bash
@@ -92,7 +92,7 @@ sudo ./scripts/init-server.sh
 
 ---
 
-## ⚡ Turnkey OpenSpeedTest VPS Spin-Up
+## Turnkey OpenSpeedTest VPS Spin-Up
 
 If you want to spin up a fresh VPS **specifically for network speed testing** with full hardening (Fail2ban, UFW, Docker, Nginx, Certbot SSL) in one command:
 
@@ -118,7 +118,7 @@ sudo ./scripts/setup-speedtest-vps.sh --ip-only
    - `proxy_buffering off;` and `proxy_request_buffering off;` (real-time stream testing)
    - 300s timeout thresholds to prevent test aborts during high-bandwidth runs.
 
-### 🔍 Check OpenSpeedTest Status & Details
+### Check OpenSpeedTest Status & Details
 To view your live public IP, domain, SSL validity, and container status anytime:
 ```bash
 # Option 1: Standalone inspector (does not require sudo)
@@ -130,7 +130,7 @@ To view your live public IP, domain, SSL validity, and container status anytime:
 
 ---
 
-## 🌐 Provisioning a New Site in Seconds
+## Provisioning a New Site in Seconds
 
 Once your application container is running on a host port (e.g. `3001`), add it to Nginx with SSL in one command:
 
@@ -154,7 +154,7 @@ sudo ./scripts/new-site.sh -d app.example.com -p 3001 -e admin@example.com
 
 ---
 
-## 🚀 Starter Stacks
+## Starter Stacks
 
 ### 1. Next.js Production Stack
 Located in `templates/stacks/nextjs/`:
@@ -184,7 +184,7 @@ Located in `templates/stacks/openspeedtest/`:
 
 ---
 
-## 🔄 Universal Application Deployment
+## Universal Application Deployment
 
 Copy `scripts/deploy.sh` to your app folder or run it from anywhere:
 
@@ -200,7 +200,7 @@ Copy `scripts/deploy.sh` to your app folder or run it from anywhere:
 
 ---
 
-## 🩺 System Diagnostics
+## System Diagnostics
 
 Run the health check script to view active ports, services, memory, and container status:
 
@@ -210,7 +210,7 @@ Run the health check script to view active ports, services, memory, and containe
 
 ---
 
-## ☁️ Cloudflare Settings Checklist
+## Cloudflare Settings Checklist
 
 | Setting | Recommended Value | Why |
 |---|---|---|
@@ -221,7 +221,7 @@ Run the health check script to view active ports, services, memory, and containe
 
 ---
 
-## 🛠️ Common Troubleshooting
+## Common Troubleshooting
 
 ### 1. Cloudflare Error 521 (Web Server is Down)
 - **Check if Nginx is active:** `sudo systemctl status nginx`
@@ -243,5 +243,13 @@ Run the health check script to view active ports, services, memory, and containe
 
 ---
 
-## 📄 License
-MIT License. Feel free to use and adapt for your own infrastructure.
+## ⚠️ Disclaimer
+
+**Disclaimer: Personal Scripts & AI-Assisted Code**
+
+* This collection of `.sh` automation scripts was created with the assistance of AI agents primarily for **my own personal usage and environment**. While they work for my setup, they may contain system-specific assumptions, hardcoded paths, or edge cases.
+
+* If you choose to use any of them, please **review the code carefully** and test in a safe environment before running. Everything in this repository is provided "as is" without warranty of any kind, and not responsible for any data loss or unintended system changes.
+
+## License
+MIT License. 
