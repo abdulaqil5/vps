@@ -8,12 +8,14 @@
 #   • Firewall     : UFW default deny incoming; allows only the tailscale0 NIC
 #
 # Prerequisites:
+#   - Run as a non-root sudo user over SSH with key-based auth
+#   - Root SSH login and SSH password login disabled; root password locked
 #   - Tailscale auth key      : https://login.tailscale.com/admin/settings/keys
 #   - Cloudflare Tunnel token : https://one.dash.cloudflare.com/ → Networks → Tunnels
 #
 # Usage:
 #   sudo ./scripts/init-tunnel-server.sh -k tskey-auth-xxx -t eyJhIjoi...
-#   sudo TS_AUTHKEY=... CF_TUNNEL_TOKEN=... ./scripts/init-tunnel-server.sh -y
+#   sudo TS_AUTHKEY=... CF_TUNNEL_TOKEN=... ./scripts/init-tunnel-server.sh -y --skip-preflight
 # ==============================================================================
 
 set -euo pipefail
@@ -22,10 +24,158 @@ TS_AUTHKEY="${TS_AUTHKEY:-}"
 CF_TUNNEL_TOKEN="${CF_TUNNEL_TOKEN:-}"
 TS_HOSTNAME="${TS_HOSTNAME:-$(hostname)}"
 NON_INTERACTIVE=false
+SKIP_PREFLIGHT=false
+
+preflight_checks() {
+  local issues=0
+  local root_pw_status sshd_effective permit_root pw_auth pubkey_auth
+  local user_home auth_keys confirm
+
+  echo "=========================================================="
+  echo "⚠️  PRE-FLIGHT SAFETY CHECK — READ BEFORE CONTINUING"
+  echo "=========================================================="
+  echo "This script installs Tailscale + Cloudflare Tunnel and enables"
+  echo "UFW blocking ALL public inbound ports (including SSH)."
+  echo "Before continuing, ensure you have:"
+  echo "  • A non-root sudo user (e.g. adduser + usermod -aG sudo)"
+  echo "  • SSH key login working for that user"
+  echo "  • Root SSH login disabled  (PermitRootLogin no)"
+  echo "  • SSH password auth off    (PasswordAuthentication no)"
+  echo "  • Root password locked     (passwd -l root)"
+  echo "This script does NOT modify sshd or users — it only checks them."
+  echo "----------------------------------------------------------"
+
+  # 0. Must be invoked via sudo by a non-root user
+  if [ -z "$SUDO_USER" ] || [ "$SUDO_USER" = "root" ]; then
+    echo "  ❌ Not running via a non-root sudo user."
+    echo "     Create one and connect as that user, then run with sudo:"
+    echo "       adduser deploy && usermod -aG sudo deploy"
+    issues=$((issues + 1))
+  else
+    echo "  ✅ Running via non-root sudo user: ${SUDO_USER}"
+  fi
+
+  if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
+    # 1. Sudo privileges
+    if id -nG "$SUDO_USER" 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|admin|wheel' \
+       || (command -v sudo >/dev/null 2>&1 && sudo -l -U "$SUDO_USER" >/dev/null 2>&1); then
+      echo "  ✅ ${SUDO_USER} has sudo privileges"
+    else
+      echo "  ⚠️  ${SUDO_USER} does not appear to be in the sudo group."
+      issues=$((issues + 1))
+    fi
+
+    # 2. SSH public key installed for the user
+    user_home="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
+    auth_keys="${user_home}/.ssh/authorized_keys"
+    if [ -n "$user_home" ] && [ -s "$auth_keys" ]; then
+      echo "  ✅ SSH authorized_keys present: ${auth_keys}"
+    else
+      echo "  ⚠️  No SSH public key found at: ${auth_keys:-<unknown home>}"
+      echo "     Add your public key before disabling password login."
+      issues=$((issues + 1))
+    fi
+  fi
+
+  # 3. Root password locked
+  root_pw_status="unknown"
+  if command -v passwd >/dev/null 2>&1; then
+    root_pw_status="$(passwd -S root 2>/dev/null | awk '{print $2}' || true)"
+  fi
+  case "$root_pw_status" in
+    L|NP)
+      echo "  ✅ Root password is locked/disabled"
+      ;;
+    P)
+      echo "  ⚠️  Root password is set. Lock it with: sudo passwd -l root"
+      issues=$((issues + 1))
+      ;;
+    *)
+      echo "  ⚠️  Could not verify root password status (${root_pw_status:-unknown})."
+      echo "     Ensure root is locked with: sudo passwd -l root"
+      issues=$((issues + 1))
+      ;;
+  esac
+
+  # 4. Effective sshd settings
+  permit_root="unknown"
+  pw_auth="unknown"
+  pubkey_auth="unknown"
+  if command -v sshd >/dev/null 2>&1; then
+    sshd_effective="$(sshd -T 2>/dev/null || true)"
+    if [ -n "$sshd_effective" ]; then
+      permit_root="$(printf '%s\n' "$sshd_effective" | awk '$1=="permitrootlogin"{print $2; exit}')"
+      pw_auth="$(printf '%s\n' "$sshd_effective" | awk '$1=="passwordauthentication"{print $2; exit}')"
+      pubkey_auth="$(printf '%s\n' "$sshd_effective" | awk '$1=="pubkeyauthentication"{print $2; exit}')"
+    fi
+  fi
+
+  if [ "$permit_root" = "no" ]; then
+    echo "  ✅ SSHD PermitRootLogin: no"
+  else
+    echo "  ⚠️  SSHD PermitRootLogin: ${permit_root:-unknown} (should be 'no')"
+    echo "     Add to /etc/ssh/sshd_config.d/99-hardening.conf: PermitRootLogin no"
+    issues=$((issues + 1))
+  fi
+
+  if [ "$pw_auth" = "no" ]; then
+    echo "  ✅ SSHD PasswordAuthentication: no"
+  else
+    echo "  ⚠️  SSHD PasswordAuthentication: ${pw_auth:-unknown} (should be 'no')"
+    echo "     Add to /etc/ssh/sshd_config.d/99-hardening.conf: PasswordAuthentication no"
+    issues=$((issues + 1))
+  fi
+
+  if [ "$pubkey_auth" = "yes" ]; then
+    echo "  ✅ SSHD PubkeyAuthentication: yes"
+  else
+    echo "  ⚠️  SSHD PubkeyAuthentication: ${pubkey_auth:-unknown} (should be 'yes')"
+    issues=$((issues + 1))
+  fi
+
+  # 5. SSH service active
+  if systemctl is-active --quiet ssh 2>/dev/null || systemctl is-active --quiet sshd 2>/dev/null; then
+    echo "  ✅ SSH service is active"
+  else
+    echo "  ⚠️  SSH service does not appear active."
+    issues=$((issues + 1))
+  fi
+
+  echo "----------------------------------------------------------"
+  if [ "$issues" -gt 0 ]; then
+    echo "⚠️  ${issues} pre-flight item(s) need attention."
+    echo "   You can still proceed, but keep your current SSH session open"
+    echo "   and verify Tailscale SSH works before closing it."
+  else
+    echo "✅ All pre-flight checks passed."
+  fi
+  echo ""
+  echo "🔐 After UFW is enabled, public SSH/HTTP/HTTPS are blocked."
+  echo "   Keep this SSH session open until Tailscale SSH is verified!"
+  echo "=========================================================="
+
+  if [ "$SKIP_PREFLIGHT" = true ]; then
+    echo "▶️  Pre-flight confirmation skipped (--skip-preflight)."
+    return 0
+  fi
+
+  if [ ! -t 0 ]; then
+    echo "❌ Refusing to continue non-interactively without --skip-preflight."
+    echo "   Re-run in an interactive terminal, or pass --skip-preflight after"
+    echo "   verifying the checklist manually."
+    exit 1
+  fi
+
+  read -rp "Type 'yes' to continue, anything else aborts: " confirm
+  if [ "$confirm" != "yes" ]; then
+    echo "❌ Aborted. No changes were made."
+    exit 1
+  fi
+}
 
 usage() {
   cat <<EOF
-Usage: sudo $0 [-k <tailscale-authkey>] [-t <cloudflare-tunnel-token>] [-n <hostname>] [-y]
+Usage: sudo $0 [-k <tailscale-authkey>] [-t <cloudflare-tunnel-token>] [-n <hostname>] [-y] [--skip-preflight]
 
 Required (flags or environment variables):
   -k, --ts-authkey <key>       Tailscale auth key (env: TS_AUTHKEY)
@@ -34,14 +184,22 @@ Required (flags or environment variables):
 Optional:
   -n, --hostname <name>        Hostname advertised in Tailscale (default: system hostname)
   -y, --non-interactive        Do not prompt; fail if required values are missing
+      --skip-preflight         Skip interactive pre-flight confirmation
+                               (checks are still printed; use with care)
   -h, --help                   Show this help message
 
-Where to get credentials:
-  Tailscale auth key      : https://login.tailscale.com/admin/settings/keys
-  Cloudflare Tunnel token : Zero Trust → Networks → Tunnels → Create tunnel → token
+Pre-flight checklist (run this script as a non-root sudo user over SSH):
+  • Non-root sudo user created and able to log in with an SSH key
+  • PermitRootLogin no and PasswordAuthentication no in effective sshd config
+  • Root password locked (passwd -l root)
+  • Tailscale auth key      : https://login.tailscale.com/admin/settings/keys
+  • Cloudflare Tunnel token : Zero Trust → Networks → Tunnels → Create tunnel
 
-Example:
+Examples:
   sudo $0 -k tskey-auth-xxxxxxxx -t eyJhIjoi...
+
+  # Unattended (after manually verifying pre-flight checklist):
+  sudo $0 -k tskey-auth-xxxxxxxx -t eyJhIjoi... -y --skip-preflight
 EOF
 }
 
@@ -64,6 +222,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     -y|--non-interactive)
       NON_INTERACTIVE=true
+      shift
+      ;;
+    --skip-preflight)
+      SKIP_PREFLIGHT=true
       shift
       ;;
     -h|--help)
@@ -89,6 +251,9 @@ if ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 CURRENT_USER="${SUDO_USER:-$USER}"
+
+# Run interactive pre-flight safety checks before making any changes
+preflight_checks
 
 # Prompt for missing credentials when interactive
 if [ -z "$TS_AUTHKEY" ] && [ "$NON_INTERACTIVE" = false ] && [ -t 0 ]; then

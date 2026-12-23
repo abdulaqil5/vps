@@ -62,6 +62,26 @@ sudo ./scripts/init-tunnel-server.sh \
   -t eyJhIjoi...
 ```
 
+> **⚠️ Pre-flight checklist — do this BEFORE running:**
+> The script prints a safety checklist and asks you to type `yes` before changing anything. Make sure you have:
+> - Created a **non-root sudo user** and logged in as that user (do not run from a root shell):
+>   ```bash
+>   adduser deploy && usermod -aG sudo deploy
+>   # copy your SSH key: ssh-copy-id deploy@<server-ip>
+>   ```
+> - Confirmed **SSH key login** works for that user (open a second terminal to test).
+> - Disabled **root SSH login** and **SSH password auth** (e.g. `/etc/ssh/sshd_config.d/99-hardening.conf`):
+>   ```text
+>   PermitRootLogin no
+>   PasswordAuthentication no
+>   PubkeyAuthentication yes
+>   ```
+>   Then `sudo systemctl reload ssh`.
+> - Locked the root password: `sudo passwd -l root`.
+> - Keep your current SSH session open until Tailscale SSH is verified working.
+>
+> For unattended runs, pass `--skip-preflight` after verifying these manually.
+
 What `init-tunnel-server.sh` automates:
 1. Installs base packages, Docker CE + Compose, Nginx, fail2ban
 2. Installs **Tailscale**, joins the tailnet, and enables **Tailscale SSH**
