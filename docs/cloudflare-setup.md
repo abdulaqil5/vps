@@ -100,3 +100,36 @@ When you push new content and want Cloudflare to update immediately:
 - **Automatic HTTPS Rewrites:** Enabled
 - **Bot Fight Mode:** Enabled
 - **HSTS (HTTP Strict Transport Security):** Enabled (max-age 6 months)
+
+---
+
+## 6. Cloudflare Tunnel (Zero Trust) — No Open Origin Ports
+
+If you want **no public inbound ports on the VPS at all**, use Cloudflare Tunnel instead of an `A` record + port 443. The bootstrap script `scripts/init-tunnel-server.sh` automates this entire section (plus Tailscale-only admin access and UFW).
+
+### 1. Create the Tunnel
+1. Go to **Zero Trust → Networks → Tunnels → Create a tunnel**.
+2. Choose **Cloudflared** and name it (e.g. `vps-origin`).
+3. Copy the tunnel **token** (the `eyJhIjoi...` string).
+
+### 2. Install on the VPS
+```bash
+sudo ./scripts/init-tunnel-server.sh -k <tailscale-authkey> -t <tunnel-token>
+```
+This installs `cloudflared` and registers it as a systemd service using the token. No local ingress config file is needed — routes are managed remotely.
+
+### 3. Add a Public Hostname
+In **Zero Trust → Networks → Tunnels → your tunnel → Public Hostname → Add**:
+- **Hostname:** `app.example.com`
+- **Service:** `HTTP` → `127.0.0.1:8080`
+
+On the VPS, create the matching Nginx loopback route:
+```bash
+sudo ./scripts/new-site-tunnel.sh -d app.example.com -p 3001
+```
+
+### Tunnel Notes
+- **DNS:** Cloudflare automatically creates the proxied `CNAME` record for tunnel hostnames (`<tunnel-id>.cfargotunnel.com`). Do not point them to the VPS IP.
+- **SSL/TLS:** No Certbot/Let's Encrypt needed. Cloudflare terminates TLS at the edge; `cloudflared` connects outbound only.
+- **Docker ports:** Bind published ports to `127.0.0.1` (e.g. `"127.0.0.1:3001:3000"`). Docker's iptables rules bypass UFW, so non-loopback bindings would be publicly reachable.
+- **Admin access:** Use Tailscale for SSH and internal dashboards; UFW only allows the `tailscale0` interface.

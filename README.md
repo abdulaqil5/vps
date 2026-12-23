@@ -26,6 +26,71 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 
 ---
 
+## 🔒 Hardened Mode: Tailscale + Cloudflare Tunnel (No Public Ports)
+
+For a **brand-new VPS with zero public inbound ports**:
+- **Admin access** (SSH, dashboards, internal services) goes through **Tailscale only**.
+- **Public web services** are published only via an **outbound Cloudflare Tunnel** (`cloudflared`).
+- UFW denies all public inbound traffic; only the `tailscale0` interface is allowed.
+
+```text
+Internet ──HTTPS──▶ Cloudflare edge ──Tunnel──▶ cloudflared (VPS, outbound-only)
+                                                       │
+                                                       ▼
+                                         Nginx 127.0.0.1:8080 (loopback)
+                                                       │
+                                                       ▼
+                                           Docker 127.0.0.1:<port>
+
+Admin laptop/phone ──Tailscale tailnet──▶ SSH / internal services on VPS
+```
+
+> **Important Docker note:** Docker publishes ports independently of UFW. In tunnel mode, always bind containers to loopback, e.g. `"127.0.0.1:3001:3000"`, so all public traffic must go through Cloudflare Tunnel.
+
+### Quickstart
+
+```bash
+git clone https://github.com/abdulaqil5/vps.git ~/vps
+cd ~/vps
+chmod +x scripts/*.sh
+
+# Create a Tailscale auth key: https://login.tailscale.com/admin/settings/keys
+# Create a Cloudflare Tunnel token: Zero Trust → Networks → Tunnels → Create tunnel
+
+sudo ./scripts/init-tunnel-server.sh \
+  -k tskey-auth-xxxxxxxx \
+  -t eyJhIjoi...
+```
+
+What `init-tunnel-server.sh` automates:
+1. Installs base packages, Docker CE + Compose, Nginx, fail2ban
+2. Installs **Tailscale**, joins the tailnet, and enables **Tailscale SSH**
+3. Installs **cloudflared** and registers the Cloudflare Tunnel as a systemd service
+4. Configures Nginx to listen on **127.0.0.1:8080 only** (catch-all 404 by default)
+5. Enables **UFW** denying all public inbound; allows only `tailscale0` (including SSH)
+6. Never opens 22, 80, 443, or 8080 to the public internet
+
+After setup, reconnect via Tailscale:
+```bash
+ssh <user>@<tailscale-ip>
+# or
+tailscale ssh <user>@<hostname>
+```
+
+### Publish a Site Through the Tunnel
+
+```bash
+sudo ./scripts/new-site-tunnel.sh -d app.example.com -p 3001
+```
+
+Then in **Cloudflare Zero Trust → Networks → Tunnels → <your tunnel> → Public Hostname → Add**:
+- **Hostname:** `app.example.com`
+- **Service:** `HTTP` → `127.0.0.1:8080` (or directly `127.0.0.1:3001` to skip Nginx)
+
+No Let's Encrypt/Certbot is needed — Cloudflare terminates public TLS and the tunnel is encrypted end-to-end.
+
+---
+
 ## Documentation Quick Links
 
 | Guide | Description |
@@ -42,6 +107,8 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 
 ```text
 ├── scripts/
+│   ├── init-tunnel-server.sh      # Hardened bootstrap: Tailscale + Cloudflare Tunnel (no public ports)
+│   ├── new-site-tunnel.sh         # Loopback-only Nginx route for Cloudflare Tunnel
 │   ├── init-server.sh             # One-command Ubuntu VPS bootstrap (Docker, Nginx, Certbot, UFW)
 │   ├── setup-speedtest-vps.sh     # All-in-one OpenSpeedTest VPS spin-up (Fail2ban, Docker, SSL)
 │   ├── speedtest-info.sh          # Inspector showing direct IP, domain, SSL, and status
@@ -52,6 +119,7 @@ Docker :3001 (Next.js)    Docker :3002 (PHP-FPM + MySQL)
 │
 ├── templates/
 │   ├── nginx/
+│   │   ├── cloudflare-tunnel-proxy.conf # Loopback :8080 vhost template for Cloudflare Tunnel
 │   │   ├── reverse-proxy.conf     # Dual 8080/443 SSL template (Varnish-bypass architecture)
 │   │   └── varnish-proxy.conf     # Optional template routing through Varnish (:80)
 │   ├── varnish/
